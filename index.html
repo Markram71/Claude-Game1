@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>SPACE ATTACK</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #000013;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    overflow: hidden;
+  }
+  canvas {
+    display: block;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    border: 3px solid #223355;
+    box-shadow: 0 0 40px #112244;
+  }
+</style>
+</head>
+<body>
+<canvas id="c" width="480" height="560"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const W = 480, H = 560;
+const S = 3; // pixel scale — each "pixel" is 3x3 canvas pixels
+
+// C64-inspired palette
+const P = {
+  bg:       '#000013',
+  white:    '#F8F8F8',
+  red:      '#993322',
+  cyan:     '#67B6BD',
+  green:    '#55A049',
+  yellow:   '#BFCE72',
+  pink:     '#C87878',
+  darkGray: '#303044',
+  midGray:  '#505060',
+};
+
+// 7x7 pixel sprite maps
+const SPR_PLAYER = [
+  [0,0,0,1,0,0,0],
+  [0,0,1,1,1,0,0],
+  [0,1,1,1,1,1,0],
+  [1,1,0,1,0,1,1],
+  [1,1,1,1,1,1,1],
+  [1,0,1,0,1,0,1],
+  [0,0,1,0,1,0,0],
+];
+
+const SPR_ENEMY_A = [  // round alien
+  [0,1,0,0,0,1,0],
+  [0,0,1,1,1,0,0],
+  [1,1,1,1,1,1,1],
+  [1,0,1,1,1,0,1],
+  [1,1,1,1,1,1,1],
+  [0,1,0,0,0,1,0],
+  [0,0,0,0,0,0,0],
+];
+
+const SPR_ENEMY_B = [  // crab alien
+  [0,0,1,0,1,0,0],
+  [0,1,1,1,1,1,0],
+  [1,1,0,1,0,1,1],
+  [1,1,1,1,1,1,1],
+  [1,1,0,0,0,1,1],
+  [0,1,0,0,0,1,0],
+  [0,0,0,0,0,0,0],
+];
+
+function drawSprite(spr, cx, cy, color) {
+  const cols = spr[0].length, rows = spr.length;
+  ctx.fillStyle = color;
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++)
+      if (spr[r][c])
+        ctx.fillRect(
+          Math.round(cx - cols * S / 2) + c * S,
+          Math.round(cy - rows * S / 2) + r * S,
+          S, S
+        );
+}
+
+// Scrolling starfield
+const stars = Array.from({length: 110}, () => ({
+  x: Math.random() * W,
+  y: Math.random() * H,
+  spd: 0.15 + Math.random() * 0.55,
+  sz: Math.random() > 0.82 ? 2 : 1,
+  col: Math.random() > 0.55 ? P.white : P.midGray,
+}));
+
+// Global state
+let state, score, hiScore = 0, wave;
+let player, bullets, enemies, particles, waveBanner, shootTimer;
+
+// ── input ────────────────────────────────────────────────────────────────────
+const keys = {};
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))
+    e.preventDefault();
+  if ((state === 'title' || state === 'gameover') && e.code === 'Space')
+    startGame();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+// ── game init ────────────────────────────────────────────────────────────────
+function startGame() {
+  score = 0; wave = 1;
+  player = {
+    x: W / 2, y: H - 60,
+    w: SPR_PLAYER[0].length * S,
+    h: SPR_PLAYER.length * S,
+    spd: 4, lives: 3, inv: 0,
+  };
+  bullets = []; enemies = []; particles = [];
+  waveBanner = null; shootTimer = 0;
+  state = 'playing';
+  spawnWave();
+}
+
+function spawnWave() {
+  bullets = [];
+  const cols = Math.min(4 + wave, 9);
+  const rows = Math.min(1 + Math.floor(wave / 2), 5);
+  const spx = 50, spy = 48;
+  const ox = (W - (cols - 1) * spx) / 2;
+  const oy = 100;
+  const baseSpd = 0.5 + wave * 0.18;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const tx = ox + c * spx, ty = oy + r * spy;
+      enemies.push({
+        x: tx,
+        y: -80 - r * spy - Math.random() * 40,
+        tx, ty,
+        w: SPR_ENEMY_A[0].length * S,
+        h: SPR_ENEMY_A.length * S,
+        spd: baseSpd,
+        phase: 'enter',
+        formTimer: 90 + Math.random() * 150,
+        wx: Math.random() * Math.PI * 2,
+        wy: Math.random() * Math.PI * 2,
+        spr: (r % 2 === 0) ? SPR_ENEMY_A : SPR_ENEMY_B,
+        color: [P.green, P.yellow, P.pink][r % 3],
+      });
+    }
+  }
+  waveBanner = { text: `WAVE  ${wave}`, t: 160 };
+}
+
+// ── particles ────────────────────────────────────────────────────────────────
+function explode(x, y, color, n = 9) {
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + Math.random() * 0.4;
+    const spd = 0.6 + Math.random() * 2.8;
+    particles.push({
+      x, y,
+      vx: Math.cos(a) * spd, vy: Math.sin(a) * spd,
+      life: 22 + Math.random() * 28,
+      maxLife: 50, color,
+      sz: 2 + (Math.random() > 0.5 ? 2 : 0),
+    });
+  }
+}
+
+// ── update ───────────────────────────────────────────────────────────────────
+function update() {
+  for (const s of stars) {
+    s.y += s.spd;
+    if (s.y > H) { s.y = 0; s.x = Math.random() * W; }
+  }
+
+  for (const p of particles) {
+    p.x += p.vx; p.y += p.vy;
+    p.vx *= 0.93; p.vy *= 0.93;
+    p.life--;
+  }
+  particles = particles.filter(p => p.life > 0);
+
+  if (waveBanner) { waveBanner.t--; if (waveBanner.t <= 0) waveBanner = null; }
+
+  if (state !== 'playing') return;
+
+  // player movement
+  const mv = player.spd * 1.5;
+  if (keys['ArrowLeft'])  player.x = Math.max(player.w / 2 + 2,     player.x - mv);
+  if (keys['ArrowRight']) player.x = Math.min(W - player.w / 2 - 2, player.x + mv);
+  if (keys['ArrowUp'])    player.y = Math.max(H * 0.42,              player.y - mv);
+  if (keys['ArrowDown'])  player.y = Math.min(H - 38,                player.y + mv);
+
+  // shoot
+  if (shootTimer > 0) shootTimer--;
+  if (keys['Space'] && shootTimer === 0) {
+    bullets.push({ x: player.x, y: player.y - player.h / 2 });
+    shootTimer = 10;
+  }
+
+  // move bullets
+  for (const b of bullets) b.y -= 9;
+  bullets = bullets.filter(b => b.y > -12);
+
+  // move enemies
+  for (const e of enemies) {
+    e.wx += 0.028; e.wy += 0.018;
+
+    if (e.phase === 'enter') {
+      const dx = e.tx - e.x, dy = e.ty - e.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 3) { e.x = e.tx; e.y = e.ty; e.phase = 'formation'; }
+      else { e.x += dx / d * (e.spd + 1.2); e.y += dy / d * (e.spd + 1.2); }
+
+    } else if (e.phase === 'formation') {
+      e.x = e.tx + Math.sin(e.wx) * 9;
+      e.y = e.ty + Math.sin(e.wy) * 4;
+      e.formTimer--;
+      if (e.formTimer <= 0) e.phase = 'chase';
+
+    } else {
+      // chase — get faster as fewer enemies remain
+      const urgency = 1 + Math.max(0, 20 - enemies.length) * 0.04;
+      const dx = player.x - e.x, dy = player.y - e.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 0) { e.x += dx / d * e.spd * urgency; e.y += dy / d * e.spd * urgency; }
+    }
+  }
+
+  // bullet x enemy collisions
+  outer:
+  for (let bi = bullets.length - 1; bi >= 0; bi--) {
+    const b = bullets[bi];
+    for (let ei = enemies.length - 1; ei >= 0; ei--) {
+      const e = enemies[ei];
+      if (Math.abs(b.x - e.x) < e.w * 0.55 && Math.abs(b.y - e.y) < e.h * 0.55) {
+        explode(e.x, e.y, e.color);
+        enemies.splice(ei, 1);
+        bullets.splice(bi, 1);
+        score += 100 * wave;
+        continue outer;
+      }
+    }
+  }
+
+  // enemy x player collision
+  if (player.inv <= 0) {
+    for (const e of enemies) {
+      if (Math.abs(e.x - player.x) < (e.w + player.w) * 0.38 &&
+          Math.abs(e.y - player.y) < (e.h + player.h) * 0.38) {
+        explode(player.x, player.y, P.cyan, 14);
+        player.lives--;
+        player.inv = 160;
+        if (player.lives <= 0) {
+          state = 'gameover';
+          if (score > hiScore) hiScore = score;
+        }
+        break;
+      }
+    }
+  } else {
+    player.inv--;
+  }
+
+  // wave cleared
+  if (enemies.length === 0 && !waveBanner) {
+    score += 500 * wave;
+    wave++;
+    spawnWave();
+  }
+}
+
+// ── render ───────────────────────────────────────────────────────────────────
+function render() {
+  ctx.fillStyle = P.bg;
+  ctx.fillRect(0, 0, W, H);
+
+  for (const s of stars) {
+    ctx.fillStyle = s.col;
+    ctx.fillRect(s.x, s.y, s.sz, s.sz);
+  }
+
+  for (const p of particles) {
+    ctx.globalAlpha = p.life / p.maxLife;
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - p.sz / 2, p.y - p.sz / 2, p.sz, p.sz);
+  }
+  ctx.globalAlpha = 1;
+
+  if (state === 'title') { renderTitle(); return; }
+
+  for (const e of enemies)
+    drawSprite(e.spr, e.x, e.y, e.color);
+
+  ctx.fillStyle = P.white;
+  for (const b of bullets)
+    ctx.fillRect(b.x - 2, b.y - 5, 4, 9);
+
+  if (player.inv <= 0 || Math.floor(player.inv / 6) % 2 === 0)
+    drawSprite(SPR_PLAYER, player.x, player.y, P.cyan);
+
+  // HUD
+  ctx.fillStyle = P.darkGray;
+  ctx.fillRect(0, 32, W, 1);
+  ctx.fillRect(0, H - 34, W, 1);
+
+  ctx.font = `${S * 4}px 'Courier New', monospace`;
+  ctx.fillStyle = P.cyan;
+  ctx.textAlign = 'left';
+  ctx.fillText(`SCORE ${String(score).padStart(7, '0')}`, 8, 26);
+  ctx.textAlign = 'right';
+  ctx.fillText(`HI    ${String(hiScore).padStart(7, '0')}`, W - 8, 26);
+
+  ctx.fillStyle = P.red;
+  ctx.textAlign = 'left';
+  for (let i = 0; i < player.lives; i++)
+    ctx.fillText('♥', 10 + i * S * 5, H - 10);
+
+  ctx.fillStyle = P.yellow;
+  ctx.textAlign = 'right';
+  ctx.fillText(`WAVE ${wave}`, W - 8, H - 10);
+
+  // wave banner
+  if (waveBanner) {
+    const alpha = Math.min(1, waveBanner.t < 30 ? waveBanner.t / 30 : 1);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = P.yellow;
+    ctx.font = `bold ${S * 8}px 'Courier New', monospace`;
+    ctx.textAlign = 'center';
+    ctx.fillText(waveBanner.text, W / 2, H / 2);
+    ctx.globalAlpha = 1;
+  }
+
+  // game over overlay
+  if (state === 'gameover') {
+    ctx.fillStyle = 'rgba(0,0,16,0.78)';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = P.red;
+    ctx.font = `bold ${S * 8}px 'Courier New', monospace`;
+    ctx.textAlign = 'center';
+    ctx.fillText('GAME OVER', W / 2, H / 2 - 50);
+
+    ctx.fillStyle = P.white;
+    ctx.font = `${S * 4}px 'Courier New', monospace`;
+    ctx.fillText(`SCORE  ${String(score).padStart(7, '0')}`, W / 2, H / 2 + 5);
+
+    if (score > 0 && score >= hiScore) {
+      ctx.fillStyle = P.yellow;
+      ctx.fillText('*  NEW HIGH SCORE  *', W / 2, H / 2 + 35);
+    }
+
+    if (Math.floor(Date.now() / 550) % 2 === 0) {
+      ctx.fillStyle = P.cyan;
+      ctx.font = `${S * 3}px 'Courier New', monospace`;
+      ctx.fillText('PRESS  SPACE  TO  CONTINUE', W / 2, H / 2 + 72);
+    }
+  }
+}
+
+function renderTitle() {
+  ctx.fillStyle = P.cyan;
+  ctx.font = `bold ${S * 10}px 'Courier New', monospace`;
+  ctx.textAlign = 'center';
+  ctx.fillText('SPACE', W / 2, H / 2 - 65);
+  ctx.fillStyle = P.yellow;
+  ctx.fillText('ATTACK', W / 2, H / 2 + 5);
+
+  // animated demo enemies
+  const t = Date.now() / 1000;
+  for (let i = 0; i < 5; i++) {
+    const ex = W / 2 - 96 + i * 48;
+    const ey = H / 2 + 65 + Math.sin(t * 2.2 + i * 0.9) * 6;
+    drawSprite(
+      i % 2 === 0 ? SPR_ENEMY_A : SPR_ENEMY_B,
+      ex, ey,
+      [P.green, P.yellow, P.pink][i % 3]
+    );
+  }
+
+  ctx.fillStyle = P.white;
+  ctx.font = `${S * 3}px 'Courier New', monospace`;
+  ctx.fillText('ARROW KEYS  —  MOVE', W / 2, H / 2 + 120);
+  ctx.fillText('SPACE  —  FIRE', W / 2, H / 2 + 145);
+
+  if (Math.floor(Date.now() / 600) % 2 === 0) {
+    ctx.fillStyle = P.yellow;
+    ctx.font = `${S * 4}px 'Courier New', monospace`;
+    ctx.fillText('PRESS  SPACE  TO  START', W / 2, H / 2 + 195);
+  }
+}
+
+// ── bootstrap ────────────────────────────────────────────────────────────────
+state = 'title';
+score = 0; wave = 1;
+player = { x: W/2, y: H-60, w: 21, h: 21, spd: 4, lives: 3, inv: 0 };
+bullets = []; enemies = []; particles = [];
+waveBanner = null; shootTimer = 0;
+
+(function loop() { update(); render(); requestAnimationFrame(loop); })();
+</script>
+</body>
+</html>
