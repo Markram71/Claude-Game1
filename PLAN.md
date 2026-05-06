@@ -80,3 +80,4 @@ index.html
 |---|---|
 | 2026-05-06 | Initial implementation |
 | 2026-05-06 | Slowed enemy entry and base speed on early waves (baseSpd 0.9→0.5, entry bonus 2.5→1.2) |
+| 2026-05-07 | Added retro sound effects via Web Audio API — shoot, explosion, player hit, wave-clear arpeggio, game-over dirge. All synthesised (square waves + noise), no audio files. |
