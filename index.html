@@ -87,6 +87,79 @@ function drawSprite(spr, cx, cy, color) {
         );
 }
 
+// ── audio (Web Audio API — all sounds generated, no files) ───────────────────
+let _ac = null;
+function ac() {
+  if (!_ac) _ac = new (window.AudioContext || window.webkitAudioContext)();
+  return _ac;
+}
+
+function sndShoot() {
+  const a = ac(), o = a.createOscillator(), g = a.createGain();
+  o.connect(g); g.connect(a.destination);
+  o.type = 'square';
+  o.frequency.setValueAtTime(900, a.currentTime);
+  o.frequency.exponentialRampToValueAtTime(200, a.currentTime + 0.08);
+  g.gain.setValueAtTime(0.18, a.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, a.currentTime + 0.09);
+  o.start(); o.stop(a.currentTime + 0.1);
+}
+
+function sndExplode() {
+  const a = ac(), n = a.sampleRate * 0.22;
+  const buf = a.createBuffer(1, n, a.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  const src = a.createBufferSource(), g = a.createGain();
+  const f = a.createBiquadFilter();
+  f.type = 'bandpass'; f.frequency.setValueAtTime(350, a.currentTime);
+  f.frequency.exponentialRampToValueAtTime(80, a.currentTime + 0.22);
+  src.buffer = buf;
+  src.connect(f); f.connect(g); g.connect(a.destination);
+  g.gain.setValueAtTime(0.35, a.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, a.currentTime + 0.22);
+  src.start(); src.stop(a.currentTime + 0.25);
+}
+
+function sndPlayerHit() {
+  const a = ac(), o = a.createOscillator(), g = a.createGain();
+  o.connect(g); g.connect(a.destination);
+  o.type = 'square';
+  o.frequency.setValueAtTime(320, a.currentTime);
+  o.frequency.exponentialRampToValueAtTime(55, a.currentTime + 0.45);
+  g.gain.setValueAtTime(0.35, a.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, a.currentTime + 0.48);
+  o.start(); o.stop(a.currentTime + 0.5);
+}
+
+function sndWaveClear() {
+  const a = ac();
+  [523, 659, 784, 1047].forEach((freq, i) => {
+    const o = a.createOscillator(), g = a.createGain();
+    o.connect(g); g.connect(a.destination);
+    o.type = 'square';
+    const t = a.currentTime + i * 0.1;
+    o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0.22, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+    o.start(t); o.stop(t + 0.15);
+  });
+}
+
+function sndGameOver() {
+  const a = ac();
+  [392, 330, 262, 196].forEach((freq, i) => {
+    const o = a.createOscillator(), g = a.createGain();
+    o.connect(g); g.connect(a.destination);
+    o.type = 'square';
+    const t = a.currentTime + i * 0.22;
+    o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0.28, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+    o.start(t); o.stop(t + 0.26);
+  });
+}
+
 // Scrolling starfield
 const stars = Array.from({length: 110}, () => ({
   x: Math.random() * W,
@@ -202,6 +275,7 @@ function update() {
   if (keys['Space'] && shootTimer === 0) {
     bullets.push({ x: player.x, y: player.y - player.h / 2 });
     shootTimer = 10;
+    sndShoot();
   }
 
   // move bullets
@@ -244,6 +318,7 @@ function update() {
         enemies.splice(ei, 1);
         bullets.splice(bi, 1);
         score += 100 * wave;
+        sndExplode();
         continue outer;
       }
     }
@@ -260,6 +335,9 @@ function update() {
         if (player.lives <= 0) {
           state = 'gameover';
           if (score > hiScore) hiScore = score;
+          sndGameOver();
+        } else {
+          sndPlayerHit();
         }
         break;
       }
@@ -271,6 +349,7 @@ function update() {
   // wave cleared
   if (enemies.length === 0 && !waveBanner) {
     score += 500 * wave;
+    sndWaveClear();
     wave++;
     spawnWave();
   }
